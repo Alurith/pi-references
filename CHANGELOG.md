@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.1] - 2026-12-03
+
+- Preserve the `/references` subcommand when completing `status` and `sync` aliases or the `add --global` option.
+
 ## [0.5.0] - 2026-11-20
 
 - Verify compatibility with Pi 1.6.0 and update Pi development dependencies.
