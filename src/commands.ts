@@ -128,7 +128,7 @@ function getReferenceArgumentCompletions(
 
   if (completed[0] === "add") {
     if (completed.length === 1 && (trailingSpace || current.startsWith("-"))) {
-      return "--global".startsWith(current) ? [{ value: "--global", label: "--global" }] : null;
+      return "--global".startsWith(current) ? [{ value: "add --global", label: "--global" }] : null;
     }
     return null;
   }
@@ -138,7 +138,7 @@ function getReferenceArgumentCompletions(
       .filter((reference) => completed[0] === "status" || reference.kind === "git")
       .filter((reference) => reference.alias.startsWith(current))
       .map((reference) => ({
-        value: reference.alias,
+        value: `${completed[0]} ${reference.alias}`,
         label: reference.alias,
         description: reference.description ?? reference.repository,
       }));

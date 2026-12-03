@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, it } from "node:test";
 import { CONFIG_DIR_NAME, discoverAndLoadExtensions } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import extension from "../index.ts";
 import { loadReferences, parseReferencesConfigText, isValidReferenceAlias } from "../src/config.ts";
 import { addReferenceToConfig } from "../src/config-write.ts";
@@ -345,7 +346,7 @@ describe("extension integration", () => {
       { value: "status", label: "status" },
     ]);
     assert.deepEqual(commandOptions.getArgumentCompletions("add "), [
-      { value: "--global", label: "--global" },
+      { value: "add --global", label: "--global" },
     ]);
 
     const sessionStart = handlers.get("session_start");
@@ -412,7 +413,7 @@ describe("extension integration", () => {
     assert.match(customEvent.systemPromptOptions.sections["pi-references"], /Product docs/);
 
     assert.deepEqual(commandOptions.getArgumentCompletions("sync s"), [
-      { value: "sdk", label: "sdk", description: "SDK source" },
+      { value: "sync sdk", label: "sdk", description: "SDK source" },
     ]);
 
     const sessionShutdown = handlers.get("session_shutdown");
@@ -541,7 +542,16 @@ describe("live reference lifecycle", () => {
     return {
       handlers, messages, statuses, context,
       command: (args: string, ctx: any) => command.handler(args, ctx),
-      completions: (prefix: string) => command.getArgumentCompletions(prefix),
+      async complete(args: string, cwd: string) {
+        const native = new CombinedAutocompleteProvider([
+          { name: "references", getArgumentCompletions: command.getArgumentCompletions },
+        ], cwd);
+        const line = `/references ${args}`;
+        const suggestions = await native.getSuggestions([line], 0, line.length, { signal: new AbortController().signal });
+        const item = suggestions?.items[0];
+        assert.ok(suggestions && item);
+        return native.applyCompletion([line], 0, line.length, item, suggestions.prefix).lines[0].trimEnd();
+      },
       suggest: (text: string) => provider.getSuggestions([text], 0, text.length, { signal: new AbortController().signal }),
       registrations: () => registrations,
     };
@@ -597,7 +607,8 @@ describe("live reference lifecycle", () => {
     assert.equal((await f.suggest("@doc")).items[0].value, "@docs");
     assert.equal((await f.handlers.get("input")!({ text: "@docs" }, ctx)).action, "transform");
     assert.equal(f.registrations(), 1);
-    assert.equal(f.completions("status d")[0].value, "docs");
+    assert.equal(await f.complete("status d", root), "/references status docs");
+    assert.equal(await f.complete("add --g", root), "/references add --global");
     await f.command("status docs", ctx);
     assert.match(f.messages.at(-1)!, /docs \| local \| path/);
     await f.command("status missing", ctx);
@@ -709,7 +720,8 @@ describe("live reference lifecycle", () => {
     f.handlers.get("session_start")!({}, ctx);
     await f.command("add sdk owner/sdk main", ctx);
     await started;
-    assert.equal(f.completions("status s")[0].value, "sdk");
+    assert.equal(await f.complete("status s", root), "/references status sdk");
+    assert.equal(await f.complete("sync s", root), "/references sync sdk");
     await f.command("status sdk", ctx);
     assert.match(f.messages.at(-1)!, /sync syncing/);
     const suggestions = f.suggest("@sdk/");
