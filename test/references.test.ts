@@ -620,19 +620,26 @@ describe("live reference lifecycle", () => {
     await f.handlers.get("session_shutdown")!({}, ctx);
   });
 
-  it("materializes a Git addition live and preserves its path when another reference is added", async () => {
+  it("materializes a Git addition live and preserves its path when another reference is added", { timeout: 2_000 }, async () => {
     const root = await temporaryDirectory();
     process.env.PI_CODING_AGENT_DIR = join(root, "agent");
     await mkdir(join(root, "docs"));
     let clones = 0;
+    let originChecks = 0;
     const f = harness(async (_command, args) => {
+      let stdout = "";
+      if (args[2] === "config") {
+        originChecks++;
+        stdout = await readFile(join(args[1], ".git", "config"), "utf8");
+      }
       if (args[0] === "clone") {
         clones++;
         const target = args.at(-1)!;
         await mkdir(join(target, ".git"));
+        await writeFile(join(target, ".git", "config"), "https://github.com/owner/sdk.git\n");
         await writeFile(join(target, "source.ts"), "source");
       }
-      return { code: 0, killed: false, truncated: false, stdout: args.includes("config") ? "https://github.com/owner/sdk.git\n" : "", stderr: "" };
+      return { code: 0, killed: false, truncated: false, stdout, stderr: "" };
     });
     const ctx = f.context(root);
     f.handlers.get("session_start")!({}, ctx);
@@ -640,13 +647,45 @@ describe("live reference lifecycle", () => {
     const input = await f.handlers.get("input")!({ text: "@sdk/source.ts" }, ctx);
     assert.equal(input.action, "transform");
     assert.match(input.text, /source.ts \[resolved:/);
-    assert.deepEqual(f.statuses, ["Preparing Git references…", undefined]);
+    assert.equal(f.statuses[0], "Preparing Git references…");
+    if (f.statuses.at(-1) !== undefined) {
+      await new Promise<void>((resolve) => {
+        const setStatus = ctx.ui.setStatus;
+        ctx.ui.setStatus = (key, text) => {
+          setStatus(key, text);
+          if (key === "pi-references-automatic" && text === undefined) {
+            ctx.ui.setStatus = setStatus;
+            resolve();
+          }
+        };
+      });
+    }
+    assert.equal(f.statuses.at(-1), undefined);
+    const checksBeforeCompletion = originChecks;
     assert.ok((await f.suggest("@sdk/")).items.some((item: any) => item.value === "@sdk/source.ts"));
+    assert.ok((await f.suggest("@sdk/so")).items.some((item: any) => item.value === "@sdk/source.ts"));
+    assert.equal(originChecks, checksBeforeCompletion);
+    assert.equal((await f.handlers.get("input")!({ text: "@sdk/source.ts" }, ctx)).action, "transform");
+    assert.equal(originChecks, checksBeforeCompletion + 1);
     const path = (await f.suggest("@sdk")).items[0].description;
     assert.match(path, /cache.*references/);
+    await writeFile(join(root, CONFIG_DIR_NAME, "references.jsonc"), JSON.stringify({
+      references: { sdk: { repository: "owner/sdk", description: "SDK source" } },
+    }));
     await f.command("add docs ./docs", ctx);
-    assert.equal((await f.suggest("@sdk")).items[0].description, path);
+    assert.equal((await f.suggest("@sdk/so")).items[0].value, "@sdk/source.ts");
     assert.equal(clones, 1);
+    const sections: Record<string, string> = {};
+    const beforeAgent = () => f.handlers.get("before_agent_start")!({ systemPromptOptions: { sections } }, ctx);
+    beforeAgent();
+    assert.ok(sections["pi-references"]?.includes(path));
+
+    await writeFile(join(path, ".git", "config"), "https://github.com/owner/another-sdk.git\n");
+    beforeAgent();
+    assert.equal(sections["pi-references"], undefined);
+    const suggestions = await f.suggest("@sdk/");
+    assert.ok(!suggestions?.items.some((item: any) => item.value === "@sdk/source.ts"));
+    assert.equal((await f.handlers.get("input")!({ text: "@sdk/source.ts" }, ctx)).action, "continue");
     await f.handlers.get("session_shutdown")!({}, ctx);
   });
 

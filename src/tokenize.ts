@@ -13,8 +13,8 @@ export type ReferenceToken = {
   end: number;
 };
 
-const TOKEN_BOUNDARY_RE = /(^|[\s([{'"<`，．：；！？（）［］｛｝“”‘’…—])@(?:("(?:\\[\s\S]|[^"\\])*(?:"|\\?$))|([A-Za-z0-9][A-Za-z0-9._-]*)(\/[^\s`"'<>\[\]{}［］｛｝“”‘’（）]*)?)/g;
-const CURSOR_BOUNDARY_RE = /(^|[\s([{'"<`，．：；！？（）［］｛｝“”‘’…—])@(?:"((?:\\[\s\S]|[^"\\])*)|([A-Za-z0-9._-]*)(\/[^\s`"'<>\[\]{}［］｛｝“”‘’（）]*)?)$/;
+const TOKEN_BOUNDARY_RE = /(^|[\s([{'"<`，．。、：；！？（）［］｛｝“”‘’…—])@(?:("(?:\\[\s\S]|[^"\\])*(?:"|\\?$))|([A-Za-z0-9][A-Za-z0-9._-]*)(\/[^\s`"'<>\[\]{}，．。、：；！？（）［］｛｝“”‘’…—]*)?)/g;
+const CURSOR_BOUNDARY_RE = /(^|[\s([{'"<`，．。、：；！？（）［］｛｝“”‘’…—])@(?:"((?:\\[\s\S]|[^"\\])*)|([A-Za-z0-9._-]*)(\/[^\s`"'<>\[\]{}，．。、：；！？（）［］｛｝“”‘’…—]*)?)$/;
 const TRAILING_PUNCTUATION_RE = /[.,;:!?)]*$/;
 
 export function parseReferenceQueryAtCursor(textBeforeCursor: string): ReferenceQuery | undefined {

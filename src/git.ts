@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -15,6 +15,7 @@ const MAX_CONCURRENT_SYNCS = 4;
 type GitState = { kind: "available" } | { kind: "synchronized" } | { kind: "failed"; warning: string };
 const gitStates = new WeakMap<ResolvedReference, GitState>();
 const activeOperations = new WeakMap<ResolvedReference, number>();
+const verifiedConfigs = new WeakMap<ResolvedReference, string>();
 
 export async function getReferenceStatus(pi: ExtensionAPI, reference: ResolvedReference, options: GitSyncOptions = {}): Promise<string> {
   if (reference.kind === "local") return `${reference.alias} | local | path ${reference.resolvedPath ?? "unavailable"}`;
@@ -33,7 +34,7 @@ export async function getReferenceStatus(pi: ExtensionAPI, reference: ResolvedRe
 }
 
 type GitOperationResult = {
-  action: GitSyncAction;
+  action: GitSyncAction | "cancelled";
   warning?: string;
 };
 
@@ -89,6 +90,22 @@ function isGitCheckout(path: string): boolean {
   return existsSync(join(path, ".git"));
 }
 
+function gitConfigStamp(checkout: string): string | undefined {
+  const gitDir = join(checkout, ".git");
+  try {
+    if (!lstatSync(gitDir).isDirectory()) return undefined;
+    const config = lstatSync(join(gitDir, "config"), { bigint: true });
+    if (config.isFile()) return `${config.dev}:${config.ino}:${config.mtimeNs}:${config.ctimeNs}:${config.size}`;
+  } catch {
+    return undefined;
+  }
+}
+
+export function hasVerifiedGitCheckout(reference: ResolvedReference): boolean {
+  const stamp = verifiedConfigs.get(reference);
+  return stamp !== undefined && reference.resolvedPath !== undefined && stamp === gitConfigStamp(reference.resolvedPath);
+}
+
 function comparableRepository(repository: string, baseDir?: string): string {
   let normalized = normalizeGitUrl(repository, baseDir);
   if (!/^(https?:\/\/|ssh:\/\/|git:\/\/|git@)/i.test(normalized)) {
@@ -112,9 +129,16 @@ async function hasMatchingCheckout(
     return false;
   }
 
-  const origin = await execGit(pi, ["-C", targetDir, "config", "--get", "remote.origin.url"], options);
-  return Boolean(origin.trim() && reference.repository &&
-    comparableRepository(origin.trim()) === comparableRepository(reference.repository, reference.referenceBaseDir));
+  const stamp = gitConfigStamp(targetDir);
+  const origin = (await execGit(pi, ["-C", targetDir, "config", "--local", "--no-includes", "--get", "remote.origin.url"], options)).trim();
+  const matches = Boolean(origin && reference.repository &&
+    comparableRepository(origin) === comparableRepository(reference.repository, reference.referenceBaseDir));
+  if (matches && stamp !== undefined && stamp === gitConfigStamp(targetDir)) {
+    verifiedConfigs.set(reference, stamp);
+  } else {
+    verifiedConfigs.delete(reference);
+  }
+  return matches;
 }
 
 async function execGit(pi: ExtensionAPI, args: string[], options: GitSyncOptions): Promise<string> {
@@ -148,6 +172,7 @@ function applyOperationResult(
   refresh = false,
 ): void {
   activeOperations.set(reference, (activeOperations.get(reference) ?? 1) - 1);
+  if (result.action === "cancelled") return;
   if (result.action === "failed") {
     gitStates.set(reference, { kind: "failed", warning: result.warning ?? "Git operation failed" });
   } else if (refresh || !gitStates.has(reference)) {
@@ -156,7 +181,8 @@ function applyOperationResult(
   // A failed clone must not be exposed as a usable filesystem path. An
   // existing checkout remains usable when only its refresh failed.
   if (result.action === "failed") {
-    if (!isGitCheckout(targetDir)) {
+    if (!refresh || !hasVerifiedGitCheckout(reference)) {
+      verifiedConfigs.delete(reference);
       reference.resolvedPath = undefined;
     }
     return;
@@ -176,7 +202,9 @@ async function runLockedGitOperation(
     const resource = join(await realpath(dirname(targetDir)), basename(targetDir));
     return await withFileLock(resource, operation, signal);
   } catch (error) {
-    return failedResult(errorMessage(error));
+    return signal?.aborted
+      ? { action: "cancelled", warning: errorMessage(error) }
+      : failedResult(errorMessage(error));
   }
 }
 
@@ -199,6 +227,7 @@ async function cloneReference(
 
   const cloneUrl = normalizeGitUrl(reference.repository, reference.referenceBaseDir);
   const args = ["clone", "--depth", "1", "--single-branch", "--no-tags"];
+  if (isAbsolute(cloneUrl)) args.push("--no-local");
   if (reference.branch) {
     args.push("--branch", reference.branch);
   }
@@ -207,7 +236,9 @@ async function cloneReference(
   try {
     await execGit(pi, args, options);
     options.signal?.throwIfAborted();
+    const stamp = gitConfigStamp(tempDir);
     await rename(tempDir, targetDir);
+    if (stamp !== undefined) verifiedConfigs.set(reference, stamp);
     return { action: "cloned" };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -296,7 +327,7 @@ export async function synchronizeGitReference(
   applyOperationResult(reference, targetDir, result, true);
   return {
     alias: reference.alias,
-    action: result.action,
+    action: result.action === "cancelled" ? "failed" : result.action,
     warning: result.warning,
   };
 }

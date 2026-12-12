@@ -49,6 +49,7 @@ describe("reference completion round trips", () => {
     ['quoted"name.md', "quo", '@"docs/quoted\\\"name.md"'],
     ["back\\slash.md", "bac", '@"docs/back\\\\slash.md"'],
     ["comma,.md", "com", '@"docs/comma,.md"'],
+    ["guide。md", "gui", '@"docs/guide。md"'],
   ]) {
     it(`completes and resolves the real filename ${filename}`, async () => {
       const f = await fixture();
@@ -87,6 +88,22 @@ describe("reference completion round trips", () => {
     assert.equal(expandReferencesInText(result.lines[0], f.references), `@"docs/product docs/guide.md" [resolved: ${join(f.root, "product docs", "guide.md")}] `);
   });
 
+  it("continues browsing through an in-root symlink to a directory", async () => {
+    const f = await fixture();
+    await mkdir(join(f.root, "folder"));
+    await writeFile(join(f.root, "folder", "guide.md"), "fixture");
+    await symlink(join(f.root, "folder"), join(f.root, "linked"), "dir");
+    const line = "@docs/lin";
+    const suggestions = await f.suggest(line);
+    assert.ok(suggestions);
+    const item = suggestions.items.find(({ value }) => value === "@docs/linked/");
+    assert.equal(item?.description, "directory");
+    assert.ok(item);
+    const completion = f.provider.applyCompletion([line], 0, line.length, item, suggestions.prefix);
+    assert.equal(completion.lines[0], "@docs/linked/");
+    assert.equal((await f.suggest(completion.lines[0]))?.items[0]?.value, "@docs/linked/guide.md");
+  });
+
   it("preserves text after an existing closing quote", async () => {
     const f = await fixture();
     await writeFile(join(f.root, "hello world.md"), "fixture");
@@ -105,6 +122,9 @@ describe("reference completion round trips", () => {
     for (const [opening, closing] of [['"', '"'], ["'", "'"], ["[", "]"], ["(", ")"], ["<", ">"], ["“", "”"], ["（", "）"]]) {
       const text = `${opening}@docs/guide.md${closing}`;
       assert.equal(expandReferencesInText(text, f.references), `${opening}@docs/guide.md [resolved: ${join(f.root, "guide.md")}]${closing}`);
+    }
+    for (const mark of ["，", "。", "、", "！"]) {
+      assert.equal(expandReferencesInText(`@docs/guide.md${mark}然后`, f.references), `@docs/guide.md [resolved: ${join(f.root, "guide.md")}]${mark}然后`);
     }
     assert.equal(expandReferencesInText('@"docs/guide.md]"', f.references), `@"docs/guide.md]" [resolved: ${join(f.root, "guide.md]")}]`);
     assert.equal(expandReferencesInText('@"docs/hello world.md", then @docs/guide.md', f.references), `@"docs/hello world.md" [resolved: ${join(f.root, "hello world.md")}], then @docs/guide.md [resolved: ${join(f.root, "guide.md")}]`);

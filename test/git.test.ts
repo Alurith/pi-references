@@ -96,6 +96,31 @@ describe("real Git preservation", () => {
     assert.doesNotMatch(await getReferenceStatus(pi, f.reference), /commit [a-f0-9]{40}/);
   });
 
+  it("preserves checkout status when an availability check is cancelled", async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const pi = { exec: async (command: string, args: string[], options?: ExecOptions) => {
+      if (args[2] === "config") controller.abort(new Error("Completion superseded"));
+      return f.execute(command, args, options);
+    } } as ExtensionAPI;
+
+    assert.equal(await materializeGitReference(pi, f.reference, { signal: controller.signal }), "Completion superseded");
+    assert.match(await getReferenceStatus(f.pi, f.reference), /sync available.*commit/);
+    assert.equal(f.reference.resolvedPath, f.target);
+  });
+
+  it("clones a local repository path with depth one", async () => {
+    const f = await fixture();
+    await writeFile(join(f.origin, "work.txt"), "upstream-v2\n");
+    await f.commit();
+    const reference: ResolvedReference = { ...f.reference, repository: f.origin, resolvedPath: undefined };
+
+    assert.equal(await materializeGitReference(f.pi, reference), undefined);
+    assert.ok(reference.resolvedPath);
+    assert.equal(await f.git("-C", reference.resolvedPath, "rev-list", "--count", "HEAD"), "1");
+    assert.equal(await f.git("-C", reference.resolvedPath, "config", "--get", "remote.origin.url"), f.origin);
+  });
+
   it("clones shallowly and refreshes repeatedly from the configured branch", async () => {
     const f = await fixture();
     assert.equal(await f.git("-C", f.target, "rev-parse", "--is-shallow-repository"), "true");

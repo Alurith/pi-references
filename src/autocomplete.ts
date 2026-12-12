@@ -1,5 +1,5 @@
 import { type Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from "@earendil-works/pi-tui";
 import { resolveInsideRoot } from "./resolve.ts";
 import { parseReferenceQueryAtCursor } from "./tokenize.ts";
@@ -30,7 +30,8 @@ async function listReferenceItems(
   quoted: boolean,
   signal?: AbortSignal,
 ): Promise<AutocompleteItem[]> {
-  if (!reference.resolvedPath || signal?.aborted) {
+  const root = reference.resolvedPath;
+  if (!root || signal?.aborted) {
     return [];
   }
 
@@ -42,7 +43,7 @@ async function listReferenceItems(
   const segments = normalized.split("/");
   const partial = segments.pop() ?? "";
   const baseRelative = segments.filter(Boolean).join("/");
-  const baseDir = resolveInsideRoot(reference.resolvedPath, baseRelative);
+  const baseDir = resolveInsideRoot(root, baseRelative);
 
   if (!baseDir) {
     return [];
@@ -68,22 +69,28 @@ async function listReferenceItems(
     }
   }
 
-  return entries
-    .filter((entry) => entry.name.toLowerCase().startsWith(partial.toLowerCase()))
-    .sort((a, b) => {
-      if (a.isDirectory() && !b.isDirectory()) return -1;
-      if (!a.isDirectory() && b.isDirectory()) return 1;
-      return a.name.localeCompare(b.name);
-    })
+  const prefix = partial.toLowerCase();
+  const matches = await Promise.all(entries.filter((entry) => entry.name.toLowerCase().startsWith(prefix)).map(async (entry) => {
+    const relative = [baseRelative, entry.name].filter(Boolean).join("/");
+    if (!entry.isSymbolicLink()) return { name: entry.name, relative, directory: entry.isDirectory() };
+    const target = resolveInsideRoot(root, relative);
+    if (!target || signal?.aborted) return undefined;
+    const metadata = await stat(target).catch(() => undefined);
+    return metadata && { name: entry.name, relative, directory: metadata.isDirectory() };
+  }));
+  if (signal?.aborted) return [];
+
+  return matches
+    .filter((entry) => entry !== undefined)
+    .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
     .slice(0, MAX_SUGGESTIONS)
-    .map((entry) => {
-      const relative = [baseRelative, entry.name].filter(Boolean).join("/");
-      const path = `${reference.alias}/${relative}${entry.isDirectory() ? "/" : ""}`;
-      const value = quoted || /[\s\\`"',;:!?()[\]{}<>，．：；！？（）［］｛｝“”‘’…—]|\.$/.test(path) ? `@${JSON.stringify(path)}` : `@${path}`;
+    .map(({ relative, directory }) => {
+      const path = `${reference.alias}/${relative}${directory ? "/" : ""}`;
+      const value = quoted || /[\s\\`"',;:!?()[\]{}<>，．。、：；！？（）［］｛｝“”‘’…—]|\.$/.test(path) ? `@${JSON.stringify(path)}` : `@${path}`;
       return {
         value,
         label: `@${path}`,
-        description: entry.isDirectory() ? "directory" : "file",
+        description: directory ? "directory" : "file",
       } satisfies AutocompleteItem;
     });
 }

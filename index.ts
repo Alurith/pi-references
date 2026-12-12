@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { createReferencesAutocompleteProvider } from "./src/autocomplete.ts";
 import { loadReferences } from "./src/config.ts";
 import {
+  hasVerifiedGitCheckout,
   materializeGitReference,
   synchronizeAllGitReferences,
 } from "./src/git.ts";
@@ -24,7 +25,8 @@ type ReferenceSession = {
 };
 
 function buildSystemPromptSection(references: ResolvedReference[]): string {
-  const described = references.filter((reference) => reference.description && reference.resolvedPath);
+  const described = references.filter((reference) => reference.description && reference.resolvedPath &&
+    (reference.kind !== "git" || hasVerifiedGitCheckout(reference)));
   if (described.length === 0) {
     return "";
   }
@@ -105,7 +107,10 @@ export default function (pi: ExtensionAPI) {
     }
 
     if (!autocompleteRegistered) {
-      ctx.ui.addAutocompleteProvider(createReferencesAutocompleteProvider(currentReferences, ensureAvailable));
+      ctx.ui.addAutocompleteProvider(createReferencesAutocompleteProvider(currentReferences, async (reference, signal) => {
+        if (hasVerifiedGitCheckout(reference)) return;
+        await ensureAvailable(reference, signal);
+      }));
       autocompleteRegistered = true;
     }
 
