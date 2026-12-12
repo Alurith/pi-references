@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2] - 2026-12-12
+
+- Verify compatibility with Pi 1.10.0 and update development dependencies.
+- Keep the previous Git status when a reference check is cancelled. Clone repositories configured by local path with depth one.
+- Keep Unicode prose punctuation out of unquoted references and complete symlinks to directories within the reference root.
+- Reuse the verified Git origin during autocomplete while the checkout configuration is unchanged. Check the origin again when submitting a Git reference.
+- Keep alias suggestions current when reference visibility changes. Parse prompt references once per input.
+
 ## [0.5.1] - 2026-12-03
 
 - Preserve the `/references` subcommand when completing `status` and `sync` aliases or the `add --global` option.
