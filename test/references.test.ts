@@ -824,7 +824,7 @@ describe("reference tokenization and path safety", () => {
       { alias: "sdk", kind: "local", resolvedPath: sdk, hidden: false },
     ];
     assert.equal(
-      expandReferencesInText("See @docs/file.ts and @sdk/index.ts.", references),
+      expandReferencesInText("See @docs/file.ts and @sdk/index.ts.", new Map(references.map((reference) => [reference.alias, reference]))),
       `See @docs/file.ts [resolved: ${join(docs, "file.ts")}] and @sdk/index.ts [resolved: ${join(sdk, "index.ts")}].`,
     );
   });
@@ -868,7 +868,7 @@ describe("Git materialization", () => {
     const warning = await materializeGitReference(pi, reference);
     assert.equal(warning, "clone failed");
     assert.equal(reference.resolvedPath, undefined);
-    assert.equal(expandReferencesInText("@broken/src/index.ts", [reference]), "@broken/src/index.ts");
+    assert.equal(expandReferencesInText("@broken/src/index.ts", new Map([[reference.alias, reference]])), "@broken/src/index.ts");
     assert.equal(calls[0]?.includes("--"), true);
   });
 

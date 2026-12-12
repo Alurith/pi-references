@@ -24,7 +24,7 @@ export type ReferenceRuntime = {
 
 export function registerReferenceCommands(
   pi: ExtensionAPI,
-  references: ResolvedReference[],
+  references: ReadonlyMap<string, ResolvedReference>,
   runtime: ReferenceRuntime,
 ): void {
   pi.registerCommand("references", {
@@ -109,7 +109,7 @@ function tokenizeCommandArgs(input: string): string[] | undefined {
 
 function getReferenceArgumentCompletions(
   argumentPrefix: string,
-  references: readonly ResolvedReference[],
+  references: ReadonlyMap<string, ResolvedReference>,
 ): AutocompleteItem[] | null {
   const tokens = tokenizeCommandArgs(argumentPrefix);
   if (!tokens) {
@@ -134,7 +134,7 @@ function getReferenceArgumentCompletions(
   }
 
   if ((completed[0] === "sync" || completed[0] === "status") && completed.length === 1) {
-    return references
+    return Array.from(references.values())
       .filter((reference) => completed[0] === "status" || reference.kind === "git")
       .filter((reference) => reference.alias.startsWith(current))
       .map((reference) => ({
@@ -223,11 +223,11 @@ async function handleSyncCommand(
   alias: string | undefined,
   ctx: ExtensionCommandContext,
   pi: ExtensionAPI,
-  references: readonly ResolvedReference[],
+  references: ReadonlyMap<string, ResolvedReference>,
 ): Promise<void> {
-  let selected = references.filter((reference) => reference.kind === "git");
+  let selected: ResolvedReference[];
   if (alias) {
-    const reference = references.find((item) => item.alias === alias);
+    const reference = references.get(alias);
     if (!reference) {
       ctx.ui.notify(`Unknown reference "${alias}"`, "warning");
       return;
@@ -237,6 +237,8 @@ async function handleSyncCommand(
       return;
     }
     selected = [reference];
+  } else {
+    selected = Array.from(references.values()).filter((reference) => reference.kind === "git");
   }
 
   if (selected.length === 0) {
@@ -266,7 +268,7 @@ async function handleReferencesCommand(
   args: string,
   ctx: ExtensionCommandContext,
   pi: ExtensionAPI,
-  references: readonly ResolvedReference[],
+  references: ReadonlyMap<string, ResolvedReference>,
   runtime: ReferenceRuntime,
 ): Promise<void> {
   const parsed = parseReferencesCommand(args);
@@ -276,7 +278,8 @@ async function handleReferencesCommand(
   }
 
   if (parsed.kind === "status") {
-    const selected = references.filter((reference) => !parsed.alias || reference.alias === parsed.alias);
+    const match = parsed.alias ? references.get(parsed.alias) : undefined;
+    const selected = parsed.alias ? (match ? [match] : []) : Array.from(references.values());
     if (selected.length === 0) {
       ctx.ui.notify(parsed.alias ? `Unknown reference "${parsed.alias}"` : "No references configured", "warning");
       return;

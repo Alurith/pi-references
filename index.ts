@@ -7,7 +7,8 @@ import {
   synchronizeAllGitReferences,
 } from "./src/git.ts";
 import { registerReferenceCommands } from "./src/commands.ts";
-import { expandReferencesInText, getReferencedAliases } from "./src/transform.ts";
+import { findReferenceTokens } from "./src/tokenize.ts";
+import { expandReferencesInText } from "./src/transform.ts";
 import type { ResolvedReference } from "./src/types.ts";
 
 function sanitizeDescription(description: string): string {
@@ -24,8 +25,8 @@ type ReferenceSession = {
   pending: Set<symbol>;
 };
 
-function buildSystemPromptSection(references: ResolvedReference[]): string {
-  const described = references.filter((reference) => reference.description && reference.resolvedPath &&
+function buildSystemPromptSection(references: Iterable<ResolvedReference>): string {
+  const described = Array.from(references).filter((reference) => reference.description && reference.resolvedPath &&
     (reference.kind !== "git" || hasVerifiedGitCheckout(reference)));
   if (described.length === 0) {
     return "";
@@ -48,7 +49,7 @@ function buildSystemPromptSection(references: ResolvedReference[]): string {
 }
 
 export default function (pi: ExtensionAPI) {
-  const currentReferences: ResolvedReference[] = [];
+  const currentReferences = new Map<string, ResolvedReference>();
   let session: ReferenceSession | undefined;
   const sessionSyncPromises = new Set<Promise<unknown>>();
   let autocompleteRegistered = false;
@@ -91,7 +92,7 @@ export default function (pi: ExtensionAPI) {
     if (!owner) return;
     const loaded = loadReferences(ctx.cwd, ctx.isProjectTrusted());
     const next = loaded.references.map((reference) => {
-      const previous = currentReferences.find((item) => item.alias === reference.alias);
+      const previous = currentReferences.get(reference.alias);
       if (previous?.kind === "git" && reference.kind === "git" && previous.repository === reference.repository && previous.branch === reference.branch && previous.referenceBaseDir === reference.referenceBaseDir) {
         previous.description = reference.description;
         previous.hidden = reference.hidden;
@@ -99,8 +100,9 @@ export default function (pi: ExtensionAPI) {
       }
       return reference;
     });
-    const added = next.filter((reference) => !currentReferences.includes(reference));
-    currentReferences.splice(0, currentReferences.length, ...next);
+    const added = next.filter((reference) => currentReferences.get(reference.alias) !== reference);
+    currentReferences.clear();
+    for (const reference of next) currentReferences.set(reference.alias, reference);
 
     for (const warning of loaded.warnings) {
       ctx.ui.notify(`pi-references: ${warning}`, "error");
@@ -142,7 +144,7 @@ export default function (pi: ExtensionAPI) {
 
   async function ensureAvailable(reference: ResolvedReference, signal?: AbortSignal): Promise<void> {
     const owner = session;
-    if (!owner || reference.kind !== "git" || !currentReferences.includes(reference) || signal?.aborted) return;
+    if (!owner || reference.kind !== "git" || currentReferences.get(reference.alias) !== reference || signal?.aborted) return;
     const warning = await runWithStatus(owner, (combined) => materializeGitReference(pi, reference, { signal: combined }), signal);
     if (warning && session === owner && !signal?.aborted) {
       owner.ctx.ui.notify(`pi-references: ${warning}`, "error");
@@ -154,35 +156,37 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     retireSession();
     session = { ctx, controller: new AbortController(), pending: new Set() };
-    currentReferences.splice(0, currentReferences.length);
+    currentReferences.clear();
     loadContext(ctx);
   });
 
   pi.on("session_shutdown", async () => {
     retireSession();
-    currentReferences.splice(0, currentReferences.length);
+    currentReferences.clear();
     autocompleteRegistered = false;
     await Promise.allSettled([...sessionSyncPromises]);
   });
 
   pi.on("input", async (event) => {
     const owner = session;
-    if (!owner || currentReferences.length === 0) {
+    if (!owner || currentReferences.size === 0) {
       return { action: "continue" as const };
     }
 
-    const byAlias = new Map(currentReferences.map((reference) => [reference.alias, reference]));
-    const referencesToMaterialize = getReferencedAliases(event.text)
-      .map((alias) => byAlias.get(alias))
-      .filter((reference): reference is ResolvedReference => Boolean(reference && reference.kind === "git"));
-
-    await Promise.all(referencesToMaterialize.map((reference) => ensureAvailable(reference)));
+    const tokens = findReferenceTokens(event.text);
+    const aliases = new Set(tokens.map((token) => token.alias));
+    const pending = [];
+    for (const alias of aliases) {
+      const reference = currentReferences.get(alias);
+      if (reference?.kind === "git") pending.push(ensureAvailable(reference));
+    }
+    if (pending.length > 0) await Promise.all(pending);
 
     if (session !== owner) {
       return { action: "continue" as const };
     }
 
-    const transformedText = expandReferencesInText(event.text, currentReferences);
+    const transformedText = expandReferencesInText(event.text, currentReferences, tokens);
     if (transformedText === event.text) {
       return { action: "continue" as const };
     }
@@ -198,7 +202,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", (event) => {
-    const section = buildSystemPromptSection(currentReferences);
+    const section = buildSystemPromptSection(currentReferences.values());
     const { sections } = event.systemPromptOptions;
     if (section) {
       sections[REFERENCE_SYSTEM_PROMPT_SECTION] = section;

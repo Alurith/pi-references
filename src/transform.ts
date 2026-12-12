@@ -1,6 +1,6 @@
 import type { ResolvedReference } from "./types.ts";
 import { resolveInsideRoot } from "./resolve.ts";
-import { findReferenceTokens } from "./tokenize.ts";
+import { findReferenceTokens, type ReferenceToken } from "./tokenize.ts";
 
 function resolveTokenPath(reference: ResolvedReference, rawPath: string | undefined): string | undefined {
   if (!reference.resolvedPath) {
@@ -14,17 +14,15 @@ function resolveTokenPath(reference: ResolvedReference, rawPath: string | undefi
   return resolveInsideRoot(reference.resolvedPath, rawPath.replace(/^\//, ""));
 }
 
-export function getReferencedAliases(text: string): string[] {
-  return Array.from(new Set(findReferenceTokens(text).map((token) => token.alias)));
-}
-
-export function expandReferencesInText(text: string, references: ResolvedReference[]): string {
-  const byAlias = new Map(references.map((reference) => [reference.alias, reference]));
-  const tokens = findReferenceTokens(text);
-
+export function expandReferencesInText(
+  text: string,
+  references: ReadonlyMap<string, ResolvedReference>,
+  tokens: readonly ReferenceToken[] = findReferenceTokens(text),
+): string {
   let result = text;
-  for (const token of tokens.reverse()) {
-    const reference = byAlias.get(token.alias);
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const token = tokens[i];
+    const reference = references.get(token.alias);
     if (!reference) {
       continue;
     }

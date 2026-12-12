@@ -16,11 +16,12 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "references-completion-"));
   roots.push(root);
-  const references: ResolvedReference[] = [{ alias: "docs", kind: "local", resolvedPath: root, hidden: false }];
+  const docs: ResolvedReference = { alias: "docs", kind: "local", resolvedPath: root, hidden: false };
+  const references = new Map([[docs.alias, docs]]);
   const native = new CombinedAutocompleteProvider([], root);
   const provider = createReferencesAutocompleteProvider(references, async () => {})(native);
   const suggest = (line: string, col = line.length) => provider.getSuggestions([line], 0, col, { signal: new AbortController().signal });
-  return { root, references, native, provider, suggest };
+  return { root, docs, references, native, provider, suggest };
 }
 
 describe("reference completion round trips", () => {
@@ -36,11 +37,23 @@ describe("reference completion round trips", () => {
     })(f.native);
     const pending = provider.getSuggestions(["@docs/"], 0, 6, { signal: new AbortController().signal });
     await started;
-    f.references.splice(0, f.references.length, { alias: "next", kind: "local", resolvedPath: f.root, hidden: false });
+    f.references.delete("docs");
+    f.references.set("next", { alias: "next", kind: "local", resolvedPath: f.root, hidden: false });
     release();
     assert.equal(await pending, null);
     const next = await provider.getSuggestions(["@next"], 0, 5, { signal: new AbortController().signal });
     assert.equal(next?.items[0]?.value, "@next");
+  });
+
+  it("uses current alias visibility after native completion", async () => {
+    const f = await fixture();
+    const provider = createReferencesAutocompleteProvider(f.references, async () => {})({
+      getSuggestions: async () => null,
+      applyCompletion: f.native.applyCompletion.bind(f.native),
+    });
+    const pending = provider.getSuggestions(["@do"], 0, 3, { signal: new AbortController().signal });
+    f.docs.hidden = true;
+    assert.equal(await pending, null);
   });
 
   for (const [filename, query, token] of [
@@ -150,7 +163,7 @@ describe("reference completion round trips", () => {
 
   it("keeps bare @ native and hidden aliases out of completion", async () => {
     const f = await fixture();
-    f.references[0].hidden = true;
+    f.docs.hidden = true;
     const signal = new AbortController().signal;
     assert.deepEqual(await f.suggest("@"), await f.native.getSuggestions(["@"], 0, 1, { signal }));
     const suggestions = await f.suggest("@do");

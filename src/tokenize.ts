@@ -13,9 +13,17 @@ export type ReferenceToken = {
   end: number;
 };
 
-const TOKEN_BOUNDARY_RE = /(^|[\s([{'"<`，．。、：；！？（）［］｛｝“”‘’…—])@(?:("(?:\\[\s\S]|[^"\\])*(?:"|\\?$))|([A-Za-z0-9][A-Za-z0-9._-]*)(\/[^\s`"'<>\[\]{}，．。、：；！？（）［］｛｝“”‘’…—]*)?)/g;
-const CURSOR_BOUNDARY_RE = /(^|[\s([{'"<`，．。、：；！？（）［］｛｝“”‘’…—])@(?:"((?:\\[\s\S]|[^"\\])*)|([A-Za-z0-9._-]*)(\/[^\s`"'<>\[\]{}，．。、：；！？（）［］｛｝“”‘’…—]*)?)$/;
+const UNICODE_PROSE_PUNCTUATION = "，．。、：；！？（）［］｛｝“”‘’…—";
+const BOUNDARY = String.raw`(^|[\s([{'"<\x60${UNICODE_PROSE_PUNCTUATION}])`;
+const UNQUOTED_PATH = String.raw`(/[^\s\x60"'<>\[\]{}${UNICODE_PROSE_PUNCTUATION}]*)?`;
+const TOKEN_BOUNDARY_RE = new RegExp(String.raw`${BOUNDARY}@(?:("(?:\\[\s\S]|[^"\\])*(?:"|\\?$))|([A-Za-z0-9][A-Za-z0-9._-]*)${UNQUOTED_PATH})`, "g");
+const CURSOR_BOUNDARY_RE = new RegExp(String.raw`${BOUNDARY}@(?:"((?:\\[\s\S]|[^"\\])*)|([A-Za-z0-9._-]*)${UNQUOTED_PATH})$`);
 const TRAILING_PUNCTUATION_RE = /[.,;:!?)]*$/;
+const PATH_NEEDS_QUOTES = new RegExp(String.raw`[\s\\\x60"',;:!?()[\]{}<>${UNICODE_PROSE_PUNCTUATION}]|\.$`);
+
+export function formatReferencePath(path: string, quoted: boolean): string {
+  return quoted || PATH_NEEDS_QUOTES.test(path) ? `@${JSON.stringify(path)}` : `@${path}`;
+}
 
 export function parseReferenceQueryAtCursor(textBeforeCursor: string): ReferenceQuery | undefined {
   const match = textBeforeCursor.match(CURSOR_BOUNDARY_RE);
